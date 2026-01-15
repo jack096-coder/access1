@@ -1,0 +1,643 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>摩托車紀錄簿 Pro (MotoLog)</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        body { background-color: #f0f2f5; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .card { box-shadow: 0 2px 10px rgba(0,0,0,0.05); border: none; border-radius: 12px; margin-bottom: 20px; }
+        .header-bg { background: linear-gradient(135deg, #2c3e50, #4ca1af); color: white; padding: 30px 0; margin-bottom: 25px; }
+        .stat-card { transition: transform 0.2s; }
+        .stat-card:hover { transform: translateY(-5px); }
+        .stat-value { font-size: 1.6rem; font-weight: 700; }
+        .action-btn { cursor: pointer; margin: 0 4px; transition: opacity 0.2s; }
+        .action-btn:hover { opacity: 0.7; }
+        .memo-box { background-color: #fff3cd; border-left: 5px solid #ffc107; color: #664d03; }
+        .nav-pills .nav-link { border-radius: 20px; padding: 8px 20px; }
+        
+        /* 記要摺疊樣式 */
+        .memo-content {
+            white-space: pre-wrap;
+            overflow: hidden;
+            transition: all 0.3s ease;
+        }
+        .memo-content.collapsed {
+            display: -webkit-box;
+            -webkit-line-clamp: 3; /* 限制為 3 行 */
+            -webkit-box-orient: vertical;
+        }
+        .memo-toggle-btn {
+            font-size: 0.8rem;
+            color: #0d6efd;
+            cursor: pointer;
+            text-decoration: underline;
+            margin-top: 5px;
+            display: inline-block;
+        }
+    </style>
+</head>
+<body>
+
+<div class="header-bg text-center">
+    <h1>🏍️ 摩托車紀錄簿 Pro</h1>
+    <p class="opacity-75">全方位的愛車管理助手</p>
+</div>
+
+<div class="container">
+
+    <div class="row mb-4">
+        <div class="col-md-12 mb-3">
+            <div class="card p-3 memo-box">
+                <div class="d-flex justify-content-between align-items-start mb-2">
+                    <h5 class="fw-bold m-0">📋 摩托車管理記要</h5>
+                    <button class="btn btn-sm btn-outline-dark bg-white" onclick="editMemo()">✏️ 修改</button>
+                </div>
+                <div id="memoDisplay" class="memo-content collapsed">尚無資料...</div>
+                <span id="memoToggleBtn" class="memo-toggle-btn" onclick="toggleMemo()">展開更多...</span>
+            </div>
+        </div>
+
+        <div class="col-md-3 col-6">
+            <div class="card p-3 text-center stat-card">
+                <div class="text-muted small">加油總金額</div>
+                <div class="stat-value text-danger" id="totalGasCost">$0</div>
+            </div>
+        </div>
+        <div class="col-md-3 col-6">
+            <div class="card p-3 text-center stat-card">
+                <div class="text-muted small">保養總金額</div>
+                <div class="stat-value text-warning" id="totalMaintCost">$0</div>
+            </div>
+        </div>
+        <div class="col-md-3 col-6">
+            <div class="card p-3 text-center stat-card">
+                <div class="text-muted small">目前總里程</div>
+                <div class="stat-value text-success" id="maxOdo">0 km</div>
+            </div>
+        </div>
+        <div class="col-md-3 col-6">
+            <div class="card p-3 text-center stat-card">
+                <div class="text-muted small">平均油耗</div>
+                <div class="stat-value text-info" id="avgKm">0 km/L</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card p-3 mb-4">
+        <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
+            <div class="d-flex align-items-center flex-wrap gap-2">
+                <span class="fw-bold me-2">📂 完整備份與還原 (Excel):</span>
+                <button class="btn btn-sm btn-success" onclick="exportExcelBackup()">⬇️ 匯出完整備份 (.xlsx)</button>
+                <label class="btn btn-sm btn-outline-success">
+                    ⬆️ 匯入備份檔 (.xlsx) <input type="file" hidden id="importFile" accept=".xlsx, .xls" onchange="importExcelBackup(this)">
+                </label>
+            </div>
+        </div>
+        <small class="text-muted mt-2 d-block">備份檔將包含三個分頁：Gas(加油)、Maintenance(保養)、Memo(記要)。</small>
+    </div>
+
+    <ul class="nav nav-pills mb-3 justify-content-center" id="pills-tab" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="pills-gas-tab" data-bs-toggle="pill" data-bs-target="#pills-gas" type="button">⛽ 加油紀錄</button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="pills-maint-tab" data-bs-toggle="pill" data-bs-target="#pills-maint" type="button">🔧 保養/維修</button>
+        </li>
+    </ul>
+
+    <div class="tab-content" id="pills-tabContent">
+        
+        <div class="tab-pane fade show active" id="pills-gas">
+            <div class="row">
+                <div class="col-md-4">
+                    <div class="card p-3">
+                        <h5 class="mb-3" id="gasFormTitle">新增加油紀錄</h5>
+                        <form id="gasForm">
+                            <input type="hidden" id="gasIndex" value="-1"> 
+                            <div class="mb-2">
+                                <label>日期</label>
+                                <input type="date" class="form-control" id="gasDate" required>
+                            </div>
+                            <div class="mb-2">
+                                <label>目前里程數 (km)</label>
+                                <input type="number" class="form-control" id="gasOdo" placeholder="例如: 10500" required>
+                            </div>
+                            <div class="mb-2">
+                                <label>加油公升數 (L)</label>
+                                <input type="number" step="0.01" class="form-control" id="gasLiters" placeholder="例如: 5.5" required>
+                            </div>
+                            <div class="mb-3">
+                                <label>總金額 ($)</label>
+                                <input type="number" class="form-control" id="gasCost" placeholder="例如: 150" required>
+                            </div>
+                            <div class="d-grid gap-2">
+                                <button type="submit" class="btn btn-primary" id="gasSubmitBtn">新增紀錄</button>
+                                <button type="button" class="btn btn-secondary" onclick="resetGasForm()" id="gasCancelBtn" style="display:none;">取消修改</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+                <div class="col-md-8">
+                    <div class="card p-3">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h5>歷史加油清單</h5>
+                            <button class="btn btn-sm btn-outline-dark" onclick="toggleSort()">🔄 切換排序 (<span id="sortLabel">新→舊</span>)</button>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>日期</th>
+                                        <th>里程</th>
+                                        <th>油量</th>
+                                        <th>金額</th>
+                                        <th>油耗 (km/L)</th>
+                                        <th>操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="gasTableBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="tab-pane fade" id="pills-maint">
+            <div class="row">
+                <div class="col-md-4">
+                    <div class="card p-3">
+                        <h5 class="mb-3" id="maintFormTitle">新增保養/維修</h5>
+                        <form id="maintForm">
+                            <input type="hidden" id="maintIndex" value="-1">
+                            <div class="mb-2">
+                                <label>日期</label>
+                                <input type="date" class="form-control" id="maintDate" required>
+                            </div>
+                            <div class="mb-2">
+                                <label>目前里程數 (km)</label>
+                                <input type="number" class="form-control" id="maintOdo" required>
+                            </div>
+                            <div class="mb-2">
+                                <label>項目名稱</label>
+                                <input type="text" class="form-control" id="maintItem" placeholder="例如:更換機油" required>
+                            </div>
+                            <div class="mb-2">
+                                <label>金額 ($)</label>
+                                <input type="number" class="form-control" id="maintCost" required>
+                            </div>
+                            <div class="mb-3">
+                                <label>備註 (選填)</label>
+                                <textarea class="form-control" id="maintNote" rows="2"></textarea>
+                            </div>
+                            <div class="d-grid gap-2">
+                                <button type="submit" class="btn btn-info text-white" id="maintSubmitBtn">新增保養</button>
+                                <button type="button" class="btn btn-secondary" onclick="resetMaintForm()" id="maintCancelBtn" style="display:none;">取消修改</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+                <div class="col-md-8">
+                    <div class="card p-3">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h5>歷史保養清單</h5>
+                            <button class="btn btn-sm btn-outline-dark" onclick="toggleSort()">🔄 切換排序 (<span id="sortLabelMaint">新→舊</span>)</button>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>日期</th>
+                                        <th>里程</th>
+                                        <th>項目</th>
+                                        <th>金額</th>
+                                        <th>備註</th>
+                                        <th>操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="maintTableBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="memoModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">編輯摩托車管理記要</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label">內容 (可填寫車型、機油號數、胎壓建議等)</label>
+                    <textarea class="form-control" id="memoInput" rows="8"></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" onclick="saveMemo()">儲存</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+<script>
+    // --- 資料結構與初始化 ---
+    const STORAGE_KEY = 'moto_log_pro_v3'; // 版本更新
+    let appData = {
+        memo: "車型: \n機油交換量: \n前輪型號: \n後輪型號: \n建議胎壓: \n(可在此紀錄更多細節，超過三行將會自動收合)", 
+        gas: [],
+        maintenance: []
+    };
+    
+    let isSortAsc = false; // false = 新->舊
+
+    function init() {
+        const storedData = localStorage.getItem(STORAGE_KEY);
+        if (storedData) {
+            try {
+                let loaded = JSON.parse(storedData);
+                appData = { ...appData, ...loaded };
+            } catch(e) { console.error("資料讀取錯誤", e); }
+        }
+        
+        document.getElementById('gasDate').valueAsDate = new Date();
+        document.getElementById('maintDate').valueAsDate = new Date();
+
+        renderAll();
+    }
+
+    function saveData() {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
+        renderAll();
+    }
+
+    // --- 核心邏輯：計算與渲染 ---
+
+    function renderAll() {
+        // 1. 處理記要 (Memo)
+        const memoEl = document.getElementById('memoDisplay');
+        const toggleBtn = document.getElementById('memoToggleBtn');
+        memoEl.innerText = appData.memo;
+        
+        // 檢查行數決定是否顯示「展開」按鈕 (簡單判斷文字長度或換行數，或直接CSS控制)
+        // 這裡我們直接顯示按鈕，讓 CSS line-clamp 處理視覺效果
+        // 如果內容很少，使用者點展開也無妨，但為了體驗更好，我們稍微判斷一下換行數
+        const lineCount = (appData.memo.match(/\n/g) || []).length + 1;
+        if (lineCount > 3 || appData.memo.length > 100) {
+            toggleBtn.style.display = 'inline-block';
+        } else {
+            toggleBtn.style.display = 'none';
+        }
+
+        // 2. 排序標籤更新
+        const sortText = isSortAsc ? "舊→新" : "新→舊";
+        document.getElementById('sortLabel').innerText = sortText;
+        document.getElementById('sortLabelMaint').innerText = sortText;
+
+        // 3. 處理加油資料 & 油耗
+        let gasSortedByOdo = [...appData.gas].sort((a, b) => a.odo - b.odo);
+        
+        gasSortedByOdo.forEach((record, index) => {
+            if (index > 0) {
+                let prev = gasSortedByOdo[index - 1];
+                let dist = record.odo - prev.odo;
+                let kml = (dist / prev.liters).toFixed(2);
+                record.displayKml = kml; 
+            } else {
+                record.displayKml = "-";
+            }
+        });
+
+        // 4. 準備顯示用的陣列
+        let displayGas = [...gasSortedByOdo].sort((a, b) => {
+            let dateA = new Date(a.date);
+            let dateB = new Date(b.date);
+            return isSortAsc ? dateA - dateB : dateB - dateA;
+        });
+
+        let displayMaint = [...appData.maintenance].sort((a, b) => {
+            let dateA = new Date(a.date);
+            let dateB = new Date(b.date);
+            return isSortAsc ? dateA - dateB : dateB - dateA;
+        });
+
+        renderGasTable(displayGas);
+        renderMaintTable(displayMaint);
+        updateDashboard(gasSortedByOdo);
+    }
+
+    // --- 記要展開/收合功能 ---
+    function toggleMemo() {
+        const memoEl = document.getElementById('memoDisplay');
+        const btn = document.getElementById('memoToggleBtn');
+        
+        if (memoEl.classList.contains('collapsed')) {
+            memoEl.classList.remove('collapsed');
+            btn.innerText = '收合內容';
+        } else {
+            memoEl.classList.add('collapsed');
+            btn.innerText = '展開更多...';
+        }
+    }
+
+    // (其餘渲染表格的函數與上次相同)
+    function renderGasTable(data) {
+        const tbody = document.getElementById('gasTableBody');
+        tbody.innerHTML = '';
+        data.forEach((record) => {
+            const realIndex = appData.gas.indexOf(record);
+            let colorClass = "";
+            if(record.displayKml !== "-" && parseFloat(record.displayKml) > 0) colorClass = "text-primary fw-bold";
+
+            const row = `
+                <tr>
+                    <td>${record.date}</td>
+                    <td>${record.odo}</td>
+                    <td>${record.liters}</td>
+                    <td>$${record.cost}</td>
+                    <td class="${colorClass}">${record.displayKml}</td>
+                    <td>
+                        <span class="action-btn text-warning" onclick="editGas(${realIndex})">✏️</span>
+                        <span class="action-btn text-danger" onclick="deleteRecord('gas', ${realIndex})">🗑️</span>
+                    </td>
+                </tr>
+            `;
+            tbody.innerHTML += row;
+        });
+    }
+
+    function renderMaintTable(data) {
+        const tbody = document.getElementById('maintTableBody');
+        tbody.innerHTML = '';
+        data.forEach((record) => {
+            const realIndex = appData.maintenance.indexOf(record);
+            const row = `
+                <tr>
+                    <td>${record.date}</td>
+                    <td>${record.odo}</td>
+                    <td><span class="badge bg-secondary">${record.item}</span></td>
+                    <td>$${record.cost}</td>
+                    <td class="text-muted small">${record.note || ''}</td>
+                    <td>
+                        <span class="action-btn text-warning" onclick="editMaint(${realIndex})">✏️</span>
+                        <span class="action-btn text-danger" onclick="deleteRecord('maintenance', ${realIndex})">🗑️</span>
+                    </td>
+                </tr>
+            `;
+            tbody.innerHTML += row;
+        });
+    }
+
+    function updateDashboard(sortedGas) {
+        const totalGas = appData.gas.reduce((sum, r) => sum + Number(r.cost), 0);
+        const totalMaint = appData.maintenance.reduce((sum, r) => sum + Number(r.cost), 0);
+        
+        document.getElementById('totalGasCost').innerText = `$${totalGas}`;
+        document.getElementById('totalMaintCost').innerText = `$${totalMaint}`;
+
+        let maxOdo = 0;
+        appData.gas.forEach(r => maxOdo = Math.max(maxOdo, Number(r.odo)));
+        appData.maintenance.forEach(r => maxOdo = Math.max(maxOdo, Number(r.odo)));
+        document.getElementById('maxOdo').innerText = `${maxOdo} km`;
+
+        if (sortedGas.length >= 2) {
+            const first = sortedGas[0];
+            const last = sortedGas[sortedGas.length - 1];
+            const dist = last.odo - first.odo;
+            const totalLiters = sortedGas.reduce((sum, r) => sum + Number(r.liters), 0);
+            const usedLiters = totalLiters - Number(last.liters);
+
+            if (usedLiters > 0) {
+                const avg = (dist / usedLiters).toFixed(2);
+                document.getElementById('avgKm').innerText = `${avg} km/L`;
+            } else {
+                document.getElementById('avgKm').innerText = "-";
+            }
+        } else {
+            document.getElementById('avgKm').innerText = "-";
+        }
+    }
+
+    // --- 表單處理 (新增與修改) ---
+    // (與上次邏輯相同)
+    document.getElementById('gasForm').addEventListener('submit', function(e) {
+        e.preventDefault();
+        const index = document.getElementById('gasIndex').value;
+        const record = {
+            date: document.getElementById('gasDate').value,
+            odo: Number(document.getElementById('gasOdo').value),
+            liters: Number(document.getElementById('gasLiters').value),
+            cost: Number(document.getElementById('gasCost').value)
+        };
+        if (index === "-1") appData.gas.push(record);
+        else appData.gas[index] = record;
+        saveData();
+        resetGasForm();
+    });
+
+    document.getElementById('maintForm').addEventListener('submit', function(e) {
+        e.preventDefault();
+        const index = document.getElementById('maintIndex').value;
+        const record = {
+            date: document.getElementById('maintDate').value,
+            odo: Number(document.getElementById('maintOdo').value),
+            item: document.getElementById('maintItem').value,
+            cost: Number(document.getElementById('maintCost').value),
+            note: document.getElementById('maintNote').value
+        };
+        if (index === "-1") appData.maintenance.push(record);
+        else appData.maintenance[index] = record;
+        saveData();
+        resetMaintForm();
+    });
+
+    function editGas(index) {
+        const r = appData.gas[index];
+        document.getElementById('gasIndex').value = index;
+        document.getElementById('gasDate').value = r.date;
+        document.getElementById('gasOdo').value = r.odo;
+        document.getElementById('gasLiters').value = r.liters;
+        document.getElementById('gasCost').value = r.cost;
+        document.getElementById('gasFormTitle').innerText = "修改加油紀錄";
+        document.getElementById('gasSubmitBtn').innerText = "更新資料";
+        document.getElementById('gasSubmitBtn').className = "btn btn-warning text-dark";
+        document.getElementById('gasCancelBtn').style.display = "inline-block";
+        document.getElementById('pills-gas-tab').click();
+        document.querySelector('.container').scrollIntoView({behavior: 'smooth'});
+    }
+
+    function resetGasForm() {
+        document.getElementById('gasForm').reset();
+        document.getElementById('gasIndex').value = "-1";
+        document.getElementById('gasDate').valueAsDate = new Date();
+        document.getElementById('gasFormTitle').innerText = "新增加油紀錄";
+        document.getElementById('gasSubmitBtn').innerText = "新增紀錄";
+        document.getElementById('gasSubmitBtn').className = "btn btn-primary";
+        document.getElementById('gasCancelBtn').style.display = "none";
+    }
+
+    function editMaint(index) {
+        const r = appData.maintenance[index];
+        document.getElementById('maintIndex').value = index;
+        document.getElementById('maintDate').value = r.date;
+        document.getElementById('maintOdo').value = r.odo;
+        document.getElementById('maintItem').value = r.item;
+        document.getElementById('maintCost').value = r.cost;
+        document.getElementById('maintNote').value = r.note || "";
+        document.getElementById('maintFormTitle').innerText = "修改保養紀錄";
+        document.getElementById('maintSubmitBtn').innerText = "更新資料";
+        document.getElementById('maintSubmitBtn').className = "btn btn-warning text-dark";
+        document.getElementById('maintCancelBtn').style.display = "inline-block";
+        document.getElementById('pills-maint-tab').click();
+        document.querySelector('.container').scrollIntoView({behavior: 'smooth'});
+    }
+
+    function resetMaintForm() {
+        document.getElementById('maintForm').reset();
+        document.getElementById('maintIndex').value = "-1";
+        document.getElementById('maintDate').valueAsDate = new Date();
+        document.getElementById('maintFormTitle').innerText = "新增保養/維修";
+        document.getElementById('maintSubmitBtn').innerText = "新增保養";
+        document.getElementById('maintSubmitBtn').className = "btn btn-info text-white";
+        document.getElementById('maintCancelBtn').style.display = "none";
+    }
+
+    function deleteRecord(type, index) {
+        if(confirm('確定要刪除這筆紀錄嗎？')) {
+            appData[type].splice(index, 1);
+            saveData();
+        }
+    }
+
+    function toggleSort() {
+        isSortAsc = !isSortAsc;
+        renderAll();
+    }
+
+    const memoModal = new bootstrap.Modal(document.getElementById('memoModal'));
+    function editMemo() {
+        document.getElementById('memoInput').value = appData.memo;
+        memoModal.show();
+    }
+    function saveMemo() {
+        appData.memo = document.getElementById('memoInput').value;
+        saveData();
+        memoModal.hide();
+    }
+
+    // --- 修正後的 EXCEL 匯入/匯出功能 (使用 SheetJS) ---
+
+    // 匯出完整備份 (Excel)
+    function exportExcelBackup() {
+        // 1. 建立新的活頁簿 (Workbook)
+        const wb = XLSX.utils.book_new();
+
+        // 2. 轉換加油資料 (Gas)
+        // 將物件屬性名稱改為中文標頭，比較好讀
+        const gasDataForExport = appData.gas.map(g => ({
+            "日期": g.date,
+            "里程(km)": g.odo,
+            "公升數(L)": g.liters,
+            "金額($)": g.cost
+        }));
+        const wsGas = XLSX.utils.json_to_sheet(gasDataForExport);
+        XLSX.utils.book_append_sheet(wb, wsGas, "Gas_Records");
+
+        // 3. 轉換保養資料 (Maintenance)
+        const maintDataForExport = appData.maintenance.map(m => ({
+            "日期": m.date,
+            "里程(km)": m.odo,
+            "項目": m.item,
+            "金額($)": m.cost,
+            "備註": m.note
+        }));
+        const wsMaint = XLSX.utils.json_to_sheet(maintDataForExport);
+        XLSX.utils.book_append_sheet(wb, wsMaint, "Maintenance_Records");
+
+        // 4. 轉換記要資料 (Memo)
+        // 記要是一個字串，我們把它放進一個二維陣列的單元格中
+        const wsMemo = XLSX.utils.aoa_to_sheet([["Memo_Content"], [appData.memo]]);
+        XLSX.utils.book_append_sheet(wb, wsMemo, "Memo");
+
+        // 5. 寫入檔案並下載
+        XLSX.writeFile(wb, `MotoLog_Backup_${new Date().toISOString().slice(0,10)}.xlsx`);
+    }
+
+    // 匯入完整備份 (Excel)
+    function importExcelBackup(input) {
+        const file = input.files[0];
+        if (!file) return;
+
+        if (!confirm("確定要匯入此 Excel 備份檔嗎？目前的資料將被覆蓋！\n請確認檔案格式是由本系統匯出。")) {
+            input.value = '';
+            return;
+        }
+
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            try {
+                const data = new Uint8Array(e.target.result);
+                const workbook = XLSX.read(data, {type: 'array'});
+
+                // 1. 讀取 Gas 分頁
+                if (workbook.Sheets["Gas_Records"]) {
+                    const rawGas = XLSX.utils.sheet_to_json(workbook.Sheets["Gas_Records"]);
+                    // 將中文標頭轉回程式用的英文屬性
+                    appData.gas = rawGas.map(row => ({
+                        date: row["日期"] || row["date"], // 容錯處理
+                        odo: Number(row["里程(km)"] || row["odo"]),
+                        liters: Number(row["公升數(L)"] || row["liters"]),
+                        cost: Number(row["金額($)"] || row["cost"])
+                    }));
+                }
+
+                // 2. 讀取 Maintenance 分頁
+                if (workbook.Sheets["Maintenance_Records"]) {
+                    const rawMaint = XLSX.utils.sheet_to_json(workbook.Sheets["Maintenance_Records"]);
+                    appData.maintenance = rawMaint.map(row => ({
+                        date: row["日期"] || row["date"],
+                        odo: Number(row["里程(km)"] || row["odo"]),
+                        item: row["項目"] || row["item"],
+                        cost: Number(row["金額($)"] || row["cost"]),
+                        note: row["備註"] || row["note"] || ""
+                    }));
+                }
+
+                // 3. 讀取 Memo 分頁
+                if (workbook.Sheets["Memo"]) {
+                    // aoa_to_sheet 匯出的，讀回來我們取第二行第一列 (A2)
+                    // 如果用 sheet_to_json，標頭是 Memo_Content
+                    const rawMemo = XLSX.utils.sheet_to_json(workbook.Sheets["Memo"]);
+                    if (rawMemo.length > 0 && rawMemo[0]["Memo_Content"]) {
+                        appData.memo = rawMemo[0]["Memo_Content"];
+                    }
+                }
+
+                saveData();
+                alert("Excel 備份匯入成功！");
+
+            } catch (err) {
+                console.error(err);
+                alert("匯入失敗：檔案格式錯誤或無法讀取。\n錯誤訊息: " + err.message);
+            }
+            input.value = ''; 
+        };
+        reader.readAsArrayBuffer(file);
+    }
+
+    init();
+</script>
+
+</body>
+</html>
